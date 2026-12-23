@@ -31,6 +31,8 @@ class CalendarTests(unittest.TestCase):
                 self.assertEqual(len(days), (today - expected).days)
                 self.assertEqual(spans[0][0], expected)
                 self.assertEqual(spans[-1][1], today)
+                self.assertEqual(len(spans), 14)
+                self.assertTrue(all((b - a).days == 28 for a, b in spans[:-1]))
                 for previous, following in zip(spans, spans[1:]):
                     self.assertEqual(previous[1], following[0])
 

@@ -56,9 +56,10 @@ def fetch_days(start, stop):
 def load_calendar(today, fetch=fetch_days):
     start = first_sunday(today)
     days = []
-    # GitHub limits contributionsCollection to one year. Split on a week boundary.
+    # GitHub assigns color levels relative to each query window. Keep four-week
+    # blocks so one busy month does not wash out the rest of the calendar.
     while start < today:
-        stop = min(start + 26 * 7 * DAY, today)
+        stop = min(start + 28 * DAY, today)
         rows = fetch(start, stop)
         if len(rows) != (stop - start).days:
             raise ValueError("Incomplete contribution calendar")
