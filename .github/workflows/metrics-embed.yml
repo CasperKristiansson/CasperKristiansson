@@ -1,45 +1,71 @@
-name: Metrics
+name: Contributions calendar
 on:
-  # Schedule daily updates
-  schedule: [{cron: "0 0 */7 * *"}]
-  # (optional) Run workflow manually
+  schedule:
+    - cron: "0 0 */7 * *"
   workflow_dispatch:
-  # (optional) Run workflow when pushing on master/main
-  push: {branches: ["master", "main"]}
+  push:
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: profile-calendar
+  cancel-in-progress: false
+
+env:
+  CALENDAR: metrics.plugin.isocalendar.fullyear.svg
+
 jobs:
-  github-metrics:
+  render:
+    if: github.repository == 'CasperKristiansson/CasperKristiansson' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.draw.outputs.image }}
+      previous: ${{ steps.draw.outputs.previous }}
+    steps:
+      - name: Fetch this exact public revision and run offline tests
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch --quiet --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          python3 -B .github/calendar/test_render.py
+      - name: Render complete days and skip identical updates
+        id: draw
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B .github/calendar/render.py > "$RUNNER_TEMP/calendar.svg"
+          test -s "$RUNNER_TEMP/calendar.svg"
+          if ! cmp -s "$CALENDAR" "$RUNNER_TEMP/calendar.svg"; then
+            echo "previous=$(git rev-parse "HEAD:$CALENDAR")" >> "$GITHUB_OUTPUT"
+            echo "image=$(base64 -w0 "$RUNNER_TEMP/calendar.svg")" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: render
+    if: needs.render.outputs.previous != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
     permissions:
       contents: write
     steps:
-      - uses: lowlighter/metrics@latest
-        name: ISO calendar
-        with:
-          token: ${{ secrets.METRICS_TOKEN }}
-          filename: metrics.plugin.isocalendar.fullyear.svg
-          base: ""
-          plugin_isocalendar: yes
-          plugin_isocalendar_duration: full-year
-      - uses: lowlighter/metrics@latest
-        name: Classic
-        with:
-          filename: metrics.classic.svg
-          token: ${{ secrets.METRICS_TOKEN }}
-          base: header, repositories
-          plugin_lines: yes
-      # - uses: lowlighter/metrics@latest
-      #   name: Opened by user
-      #   with:
-      #     filename: metrics.plugin.followup.user.svg
-      #     token: ${{ secrets.METRICS_TOKEN }}
-      #     base: ""
-      #     plugin_followup: yes
-      #     plugin_followup_sections: user
-      # - uses: lowlighter/metrics@latest
-      #   name: Most used (with details)
-      #   with:
-      #     filename: metrics.plugin.languages.details.svg
-      #     token: ${{ secrets.METRICS_TOKEN }}
-      #     base: ""
-      #     plugin_languages: yes
-      #     plugin_languages_details: bytes-size, percentage
+      # No checkout or repository code runs with write access.
+      - name: Update the existing calendar only if the revision is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.render.outputs.image }}
+          PREVIOUS: ${{ needs.render.outputs.previous }}
+        run: |
+          set -euo pipefail
+          test -n "$IMAGE"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            echo "A newer revision will refresh the calendar."
+            exit 0
+          fi
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/$CALENDAR" \
+            -f branch=main -f message="Refresh contribution calendar" \
+            -f sha="$PREVIOUS" -f content="$IMAGE" --jq .commit.sha
